@@ -11,6 +11,8 @@ import time
 
 from . import layout as L
 from .actions import run_action
+from .claude import ClaudeStatus
+from .mascot import IDLE_LOOP
 from .icons import IconResolver
 from .render import Model
 from .stats import Stats
@@ -18,6 +20,8 @@ from .stats import Stats
 TAP_MS = 700
 TAP_SLOP = 16.0
 DICTATION_SECONDS = 300.0
+# Do not pop the Claude drawer over a finger that is busy with the strip.
+CLAUDE_AUTO_OPEN_QUIET = 3.0
 
 
 class Strip:
@@ -29,6 +33,7 @@ class Strip:
         audio,
         brightness,
         icons: IconResolver | None = None,
+        claude: ClaudeStatus | None = None,
     ) -> None:
         self.settings = settings
         self.stats = stats
@@ -36,6 +41,7 @@ class Strip:
         self.audio = audio
         self.brightness = brightness
         self.icons = icons or IconResolver()
+        self.claude = claude if settings.get("claude", True) else None
 
         self.state = "home"
         self.dirty = True
@@ -46,7 +52,17 @@ class Strip:
         self.dictating_until = 0.0
         self.workspaces = tuple(self.hypr.workspaces)
 
-        self._lay = L.home(int(settings.get("workspace_count") or 5))
+        self._lay = L.home(
+            int(settings.get("workspace_count") or 5), self.claude is not None
+        )
+        # Opened by a mood change (closes itself when Claude goes idle) rather
+        # than by a tap.
+        self._claude_auto = False
+        self._opened_at = 0.0
+        # Set by the daemon while the lid is closed: no animation frames.
+        self.paused = False
+        # The idle mascot walks until this monotonic time, then rests.
+        self._claude_idle_until = time.monotonic() + self._idle_anim_seconds()
         self._press: dict | None = None
         self._slider: tuple[str, L.Rect, float] | None = None
         self._scroll_origin = 0.0
@@ -71,7 +87,60 @@ class Strip:
             windows=self.windows,
             window_scroll=self.window_scroll,
             dictating=now < self.dictating_until,
+            claude=self.claude is not None,
+            claude_scene=self.claude.scene(now) if self.claude else None,
+            claude_details=(
+                self.claude.details(now) if self.claude and self.state == "claude" else None
+            ),
+            claude_still=bool(self.claude) and now >= self._claude_idle_until,
         )
+
+    # -- claude --------------------------------------------------------------
+
+    def _idle_anim_seconds(self) -> float:
+        try:
+            loops = max(0, int(self.settings.get("claude_idle_loops", 1)))
+        except (TypeError, ValueError):
+            loops = 1
+        return loops * IDLE_LOOP
+
+    def _wake_mascot(self, now: float) -> None:
+        """Play the idle walk again from its start (a touch on the mascot)."""
+        if self.claude and self.claude.mood == "idle" and now >= self._claude_idle_until:
+            self.claude.anim_start = now
+            self._claude_idle_until = now + self._idle_anim_seconds()
+
+    def claude_visible(self) -> bool:
+        return self.claude is not None and self.state in ("home", "claude")
+
+    def animating(self, now: float) -> bool:
+        """True while the mascot needs a new frame on every paint."""
+        if self.paused or not self.claude_visible():
+            return False
+        if self.claude.mood != "idle":
+            return True
+        return now < self._claude_idle_until
+
+    def _tick_claude(self, now: float) -> None:
+        if not self.claude:
+            return
+        if not self.claude.tick(now):
+            return
+        mood = self.claude.mood
+        self.dirty = True
+        if mood == "idle":
+            self._claude_idle_until = now + self._idle_anim_seconds()
+            if self.state == "claude" and self._claude_auto:
+                self.close(now, touch=False)
+            return
+        if (
+            self.settings.get("claude_auto_open", True)
+            and self.state == "home"
+            and now - self.last_touch > CLAUDE_AUTO_OPEN_QUIET
+            and self._press is None
+        ):
+            self.open("claude", now, touch=False)
+            self._claude_auto = True
 
     # -- external changes ----------------------------------------------------
 
@@ -118,25 +187,43 @@ class Strip:
 
     # -- drawers -------------------------------------------------------------
 
-    def open(self, state: str, now: float | None = None) -> None:
+    def open(self, state: str, now: float | None = None, touch: bool = True) -> None:
         now = time.monotonic() if now is None else now
         if state == "windows":
             self.refresh_windows(force=True)
         if state != self.state:
             self.state = state
             self.dirty = True
-        self.last_touch = now
+        self._claude_auto = False
+        if touch:
+            self.last_touch = now
+        else:
+            # Opened on its own: start the idle-close clock now without
+            # counting as a touch (which would wake the samplers).
+            self._opened_at = now
 
-    def close(self, now: float | None = None) -> None:
+    def close(self, now: float | None = None, touch: bool = True) -> None:
         now = time.monotonic() if now is None else now
         if self.state != "home":
             self.state = "home"
             self.dirty = True
-        self.last_touch = now
+        self._claude_auto = False
+        if touch:
+            self.last_touch = now
 
     def tick(self, now: float) -> None:
+        self._tick_claude(now)
+        if self.animating(now):
+            self.dirty = True
         idle_ms = int(self.settings.get("idle_close_ms") or 0)
-        if self.state != "home" and idle_ms > 0 and (now - self.last_touch) * 1000 > idle_ms:
+        if self.state == "home" or idle_ms <= 0:
+            return
+        if self.state == "claude" and self.claude and self.claude.mood != "idle":
+            # Claude is busy, needs you or just finished: stay up until the
+            # mood settles (or the user closes it).
+            return
+        since = max(self.last_touch, self._opened_at)
+        if (now - since) * 1000 > idle_ms:
             self.close(now)
 
     # -- touch ---------------------------------------------------------------
@@ -232,6 +319,8 @@ class Strip:
             return L.hit_windows(x, y, len(self.windows), self.window_scroll)
         if self.state == "vitals":
             return L.hit_vitals(x, y, 6)
+        if self.state == "claude":
+            return L.hit_claude(x, y)
         return L.hit_home(self._lay, x, y)
 
     def _tap(self, hit: tuple[str, object], outside: bool, now: float) -> None:
@@ -266,6 +355,21 @@ class Strip:
                     self.dictating_until = now + DICTATION_SECONDS
                 self.dirty = True
             run_action(str(value))
+            return
+        if kind == "claude":
+            self._wake_mascot(now)
+            if self.state == "claude":
+                self.close(now)
+            else:
+                self.open("claude", now)
+            return
+        if kind == "claude_focus":
+            # Jump to the terminal running the session; the drawer stays.
+            if self.claude:
+                self.hypr.focus_pids(self.claude.session_pids())
+            self._wake_mascot(now)
+            return
+        if kind == "claude_details":
             return
         if kind == "system":
             if self.state == "vitals":

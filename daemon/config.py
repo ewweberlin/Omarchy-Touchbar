@@ -93,6 +93,17 @@ DEFAULT_SETTINGS: dict = {
     # before dropping to a slow poll (and then stopping entirely).
     "busy_seconds": 30,
     "sleep_seconds": 300,
+    # Claude Code mascot (see claude.py and bin/install-claude).
+    "claude": True,
+    # Open the Claude drawer by itself when Claude starts working, needs you,
+    # or finishes. It closes again once Claude is back to idle.
+    "claude_auto_open": True,
+    # Idle walk loops played after a change before the mascot rests on a still
+    # frame. Every animation frame is a tiny-dfr reload, so idle does not loop
+    # forever; working/waiting/done always animate.
+    "claude_idle_loops": 1,
+    # Mascot colour: a #rrggbb value, or "accent" to follow the Omarchy theme.
+    "claude_color": "#d97757",
 }
 
 

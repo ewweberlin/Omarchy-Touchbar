@@ -212,3 +212,15 @@ class Hyprland:
 
     def focus_window(self, address: str) -> None:
         focus_window(address)
+
+    def focus_pids(self, pids: list[int]) -> bool:
+        """Focus the window owned by the first of `pids` that has one."""
+        if not pids:
+            return False
+        from .claude import window_for_pids
+
+        address = window_for_pids(pids, _hyprctl("-j", "clients"))
+        if not address:
+            return False
+        focus_window(address)
+        return True

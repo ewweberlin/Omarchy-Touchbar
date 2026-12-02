@@ -1,0 +1,13 @@
+#!/bin/sh
+# Claude Code status line tap for the Omarchy Touch Bar: saves the payload
+# Claude Code hands to status lines (plan usage limits, context size) so the
+# Touch Bar can show it. Prints nothing.
+# Linux port of claudebar-statusline.sh from nokzon/touchbar-claude (MIT).
+dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-touchbar/claude/status"
+mkdir -p "$dir" 2>/dev/null
+input=$(cat)
+sid=$(printf '%s' "$input" | jq -r '.session_id // empty' 2>/dev/null)
+sid=$(printf '%s' "$sid" | tr -cd 'A-Za-z0-9_-')
+[ -z "$sid" ] && sid=default
+printf '%s' "$input" > "$dir/$sid.tmp" && mv -f "$dir/$sid.tmp" "$dir/$sid.json"
+exit 0

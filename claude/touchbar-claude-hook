@@ -1,0 +1,86 @@
+#!/bin/sh
+# Claude Code hook for the Omarchy Touch Bar: records what each session is doing.
+# Usage (from ~/.claude/settings.json): touchbar-claude-hook idle|working|waiting|done|end
+#
+# Writes $XDG_STATE_HOME/omarchy-touchbar/claude/sessions/<id> as
+#   "state since workStart updated tool"
+# and meta/<id> as transcript, cwd, (unused), ancestor pids, project, branch.
+# Must stay silent on stdout: UserPromptSubmit output is added to the prompt.
+# Linux port of claudebar-hook.sh from nokzon/touchbar-claude (MIT).
+
+state="$1"
+root="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-touchbar/claude"
+dir="$root/sessions"
+meta="$root/meta"
+mkdir -p "$dir" "$meta" 2>/dev/null
+
+input=$(cat)
+if command -v jq >/dev/null 2>&1; then
+  fields=$(printf '%s' "$input" | jq -r '[.session_id // "", .tool_name // "", .transcript_path // "", .cwd // ""] | map(tostring | gsub("[\u001f\n]"; " ")) | join("\u001f")' 2>/dev/null)
+else
+  fields=$(printf '%s' "$input" | python3 -I -c 'import json,sys
+d=json.load(sys.stdin)
+print("\037".join(str(d.get(k) or "").replace("\037"," ").replace("\n"," ") for k in ("session_id","tool_name","transcript_path","cwd")))' 2>/dev/null)
+fi
+# 0x1F, not a tab: tabs are IFS whitespace, so an empty field (no tool on
+# UserPromptSubmit) would collapse and shift every field after it.
+us=$(printf '\037')
+IFS="$us" read -r sid tool transcript cwd <<EOT
+$fields
+EOT
+
+sid=$(printf '%s' "$sid" | tr -cd 'A-Za-z0-9_-')
+tool=$(printf '%s' "$tool" | tr -cd 'A-Za-z0-9_.-')
+[ -z "$sid" ] && sid=default
+f="$dir/$sid"
+
+if [ "$state" = "end" ]; then
+  rm -f "$f" "$meta/$sid"
+  exit 0
+fi
+
+if [ -n "$transcript" ]; then
+  # Ancestor pids, worked out once per session: the Touch Bar walks them to
+  # find the terminal window hosting this session when you tap the mascot.
+  chain=""
+  [ -f "$meta/$sid" ] && chain=$(sed -n 4p "$meta/$sid")
+  if [ -z "$chain" ]; then
+    p=$PPID; i=0
+    while [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null && [ $i -lt 15 ]; do
+      chain="$chain $p"
+      p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
+      i=$((i + 1))
+    done
+    chain=${chain# }
+  fi
+  project=${cwd##*/}; branch=""
+  if [ -n "$cwd" ]; then
+    { read -r top; read -r common; read -r ref; } <<GIT
+$(unset GIT_DIR GIT_WORK_TREE; git -C "$cwd" rev-parse --show-toplevel --git-common-dir --symbolic-full-name HEAD 2>/dev/null)
+GIT
+    case "$top" in /*) project=${top##*/} ;; esac
+    case "$common" in /*/.git) common=${common%/.git}; project=${common##*/} ;; esac  # worktree: name the main repo
+    case "$ref" in refs/heads/*) branch=${ref#refs/heads/} ;; esac
+  fi
+  printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$transcript" "$cwd" "" "$chain" "$project" "$branch" > "$meta/$sid.tmp" &&
+    mv -f "$meta/$sid.tmp" "$meta/$sid"
+fi
+
+now=$(date +%s)
+pstate=""; psince=$now; pwork=$now
+[ -f "$f" ] && read -r pstate psince pwork _rest < "$f"
+
+since=$now; work=$now
+case "$state" in
+  working)
+    if [ "$pstate" = "working" ] || [ "$pstate" = "waiting" ]; then work=$pwork; fi
+    [ "$pstate" = "working" ] && since=$psince
+    ;;
+  waiting|done)
+    if [ "$pstate" = "working" ] || [ "$pstate" = "waiting" ]; then work=$pwork; fi
+    [ "$pstate" = "$state" ] && since=$psince
+    ;;
+esac
+
+printf '%s %s %s %s %s\n' "$state" "$since" "$work" "$now" "$tool" > "$f.tmp" && mv -f "$f.tmp" "$f"
+exit 0

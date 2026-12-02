@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+# Hook Claude Code up to the Touch Bar's Claude mascot.
+#
+#   bin/install-claude              install the hooks (and the status line if you have none)
+#   bin/install-claude --tap-statusline
+#                                   also add the tap line to your existing status-line script
+#   bin/install-claude --uninstall  remove everything this added
+#
+# The scripts are copied to ~/.claude/omarchy-touchbar/ so the hooks keep
+# working (silently) even if the plugin folder moves. ~/.claude/settings.json is
+# backed up to settings.json.touchbar-backup before it is changed. Every step is
+# idempotent.
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+
+CLAUDE_HOME="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+SETTINGS="$CLAUDE_HOME/settings.json"
+DEST="$CLAUDE_HOME/omarchy-touchbar"
+HOOK="$DEST/touchbar-claude-hook"
+TAP="$DEST/touchbar-claude-statusline"
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-touchbar/claude"
+
+MODE=install
+TAP_STATUSLINE=0
+for arg in "$@"; do
+  case "$arg" in
+    --uninstall) MODE=uninstall ;;
+    --tap-statusline) TAP_STATUSLINE=1 ;;
+    -h | --help)
+      sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *)
+      echo "install-claude: unknown option: $arg" >&2
+      exit 2
+      ;;
+  esac
+done
+
+say() { printf '==> %s\n' "$*"; }
+
+# The status-line script the user already has, if it is a plain file we can
+# recognise inside the command (e.g. `bash ~/.claude/statusline.sh`).
+statusline_script() {
+  python3 - "$SETTINGS" <<'PY'
+import json, os, shlex, sys
+try:
+    s = json.load(open(sys.argv[1]))
+except (OSError, ValueError):
+    sys.exit(0)
+cmd = (s.get("statusLine") or {}).get("command") or ""
+try:
+    words = shlex.split(cmd)
+except ValueError:
+    words = cmd.split()
+for w in words:
+    p = os.path.expanduser(os.path.expandvars(w))
+    if os.path.isfile(p) and not p.endswith(("/bash", "/sh", "/zsh")):
+        print(p)
+        break
+PY
+}
+
+TAP_MARK="# omarchy-touchbar: share the status-line payload with the Touch Bar"
+
+if [[ $MODE == uninstall ]]; then
+  if [[ -f $SETTINGS ]]; then
+    python3 - "$SETTINGS" <<'PY'
+import json, sys
+p = sys.argv[1]
+s = json.load(open(p))
+hooks = s.get("hooks", {})
+for ev in list(hooks):
+    hooks[ev] = [g for g in hooks[ev]
+                 if not any("touchbar-claude-hook" in h.get("command", "") for h in g.get("hooks", []))]
+    if not hooks[ev]:
+        del hooks[ev]
+if not hooks:
+    s.pop("hooks", None)
+if "touchbar-claude-statusline" in (s.get("statusLine") or {}).get("command", ""):
+    s.pop("statusLine")
+json.dump(s, open(p, "w"), indent=2)
+open(p, "a").write("\n")
+PY
+    say "removed the hooks from $SETTINGS"
+  fi
+  script=$(statusline_script || true)
+  if [[ -n $script ]] && grep -qF "$TAP_MARK" "$script"; then
+    python3 - "$script" "$TAP_MARK" <<'PY'
+import sys
+path, mark = sys.argv[1], sys.argv[2]
+lines = open(path).read().split("\n")
+out, skip = [], 0
+for line in lines:
+    if skip:
+        skip -= 1
+        continue
+    if line == mark:
+        skip = 1  # the tap line follows the marker
+        continue
+    out.append(line)
+open(path, "w").write("\n".join(out))
+PY
+    say "removed the tap line from $script"
+  fi
+  rm -rf "$DEST" "$STATE"
+  say "Claude Code is no longer connected to the Touch Bar"
+  exit 0
+fi
+
+command -v jq >/dev/null || printf 'warning: jq is missing; the hook falls back to python3 (slower)\n' >&2
+
+say "copying the hook scripts to $DEST"
+mkdir -p "$DEST"
+install -m 0755 claude/touchbar-claude-hook "$HOOK"
+install -m 0755 claude/touchbar-claude-statusline "$TAP"
+
+mkdir -p "$CLAUDE_HOME"
+[[ -f $SETTINGS ]] && cp "$SETTINGS" "$SETTINGS.touchbar-backup"
+say "adding the hooks to $SETTINGS"
+python3 - "$SETTINGS" "$HOOK" "$TAP" <<'PY'
+import json, os, sys
+path, hook, tap = sys.argv[1:4]
+s = json.load(open(path)) if os.path.exists(path) else {}
+wanted = [
+    ("SessionStart", None, "idle"),
+    ("UserPromptSubmit", None, "working"),
+    ("PreToolUse", "*", "working"),
+    ("PostToolUse", "*", "working"),
+    ("Notification", "permission_prompt", "waiting"),
+    ("Stop", None, "done"),
+    ("SessionEnd", None, "end"),
+]
+hooks = s.setdefault("hooks", {})
+for event, matcher, state in wanted:
+    # Keep everyone else's hooks; replace only ours.
+    groups = [g for g in hooks.get(event, [])
+              if not any("touchbar-claude-hook" in h.get("command", "") for h in g.get("hooks", []))]
+    group = {"hooks": [{"type": "command", "command": f'"{hook}" {state}', "timeout": 5}]}
+    if matcher:
+        group = {"matcher": matcher, **group}
+    groups.append(group)
+    hooks[event] = groups
+line = s.get("statusLine")
+if not line:
+    s["statusLine"] = {"type": "command", "command": f'"{tap}"'}
+    print("    status line: installed (it prints nothing)")
+elif "touchbar-claude-statusline" not in line.get("command", ""):
+    print("    status line: you already have one, so it is left alone")
+json.dump(s, open(path, "w"), indent=2)
+open(path, "a").write("\n")
+PY
+
+script=$(statusline_script || true)
+if [[ -n $script ]] && ! grep -q "touchbar-claude-statusline" <<<"$(jq -r '.statusLine.command // ""' "$SETTINGS" 2>/dev/null)"; then
+  if grep -qF "$TAP_MARK" "$script"; then
+    say "your status line ($script) already shares its payload"
+  elif ((TAP_STATUSLINE)); then
+    # After the line that reads stdin into a variable, pass it to the tap.
+    python3 - "$script" "$TAP_MARK" "$TAP" <<'PY'
+import re, sys
+path, mark, tap = sys.argv[1:4]
+text = open(path).read()
+lines = text.split("\n")
+for i, line in enumerate(lines):
+    m = re.match(r'\s*(?:local\s+)?([A-Za-z_][A-Za-z0-9_]*)=\$\(cat\)\s*$', line)
+    if m:
+        var = m.group(1)
+        lines[i + 1:i + 1] = [mark, f'[ -x "{tap}" ] && printf \'%s\' "${var}" | "{tap}"']
+        open(path, "w").write("\n".join(lines))
+        print(f"==> added the tap line to {path} (after {var}=$(cat))")
+        break
+else:
+    print(f"warning: no 'var=$(cat)' line in {path}; add the tap by hand (see README)", file=sys.stderr)
+PY
+  else
+    cat <<EOF
+    To also see the context limit and plan usage on the Touch Bar, re-run with
+    --tap-statusline, or add this below the 'input=\$(cat)' line of $script:
+      [ -x "$TAP" ] && printf '%s' "\$input" | "$TAP"
+EOF
+  fi
+fi
+
+mkdir -p "$STATE"
+say "done. New Claude Code sessions report to the Touch Bar (restart running ones)."

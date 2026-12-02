@@ -349,7 +349,11 @@ class InputHub:
                         self._active_slot = self._slot
                         self._pending_down = True
                         self._saw_y = False
-                        self._raw_x = self._raw_y = 0
+                        # Keep the last raw position: the kernel drops ABS
+                        # events whose value repeats the previous one, so a
+                        # tap on the same spot (e.g. the saturated right
+                        # edge) carries no X update. Zeroing here made such
+                        # taps land at x=0 and open the menu.
                 elif self._tracking and code in (ABS_X, ABS_Y):
                     # Single-touch axes are not slot-tagged, but they mirror
                     # the contact the firmware considers primary, which is the

@@ -78,6 +78,12 @@ CTRL_BAR_W = 112.0
 CTRL_MUTE_W = 48.0
 CTRL_CHEV_W = 45.0
 
+# --- Claude cell -------------------------------------------------------------
+
+# The compact Claude mascot takes the Wallpaper slot at the right end of the
+# quick actions when the feature is on, so every cell keeps its full width.
+CLAUDE_REPLACES = "backgrounds"
+
 
 @dataclass(frozen=True)
 class Rect:
@@ -132,9 +138,10 @@ class HomeLayout:
     volume: Rect
     mute: Rect
     chevron: Rect
+    claude: Rect | None = None
 
 
-def _build_home(count: int) -> HomeLayout:
+def _build_home(count: int, claude: bool = False) -> HomeLayout:
     count = max(1, min(MAX_WORKSPACES, count))
     menu = Rect(MENU_X, 0, MENU_W, ROWS_H)
 
@@ -152,10 +159,15 @@ def _build_home(count: int) -> HomeLayout:
     act_y = 5.0
     act_h = ROWS_H - 2 * act_y
     cell_w = (act_w - ACT_GAP * (len(ACTION_ORDER) - 1)) / len(ACTION_ORDER)
-    actions = tuple(
-        (name, Rect(act_x + i * (cell_w + ACT_GAP), act_y, cell_w, act_h))
-        for i, name in enumerate(ACTION_ORDER)
-    )
+    claude_rect = None
+    actions = []
+    for i, name in enumerate(ACTION_ORDER):
+        x = act_x + i * (cell_w + ACT_GAP)
+        if claude and name == CLAUDE_REPLACES:
+            claude_rect = Rect(x, 0, cell_w, ROWS_H)
+        else:
+            actions.append((name, Rect(x, act_y, cell_w, act_h)))
+    actions = tuple(actions)
 
     system = Rect(SYS_X, 0, SYS_W, ROWS_H)
     stack_left = Rect(SYS_X, 0, STACK_W, ROWS_H)
@@ -201,16 +213,19 @@ def _build_home(count: int) -> HomeLayout:
         volume=volume,
         mute=mute,
         chevron=chevron,
+        claude=claude_rect,
     )
 
 
 HOME = _build_home(5)
+_HOMES: dict[tuple[int, bool], HomeLayout] = {(5, False): HOME}
 
 
-def home(count: int | None = None) -> HomeLayout:
-    if count is None or count == len(HOME.workspaces):
-        return HOME
-    return _build_home(count)
+def home(count: int | None = None, claude: bool = False) -> HomeLayout:
+    key = (len(HOME.workspaces) if count is None else count, bool(claude))
+    if key not in _HOMES:
+        _HOMES[key] = _build_home(*key)
+    return _HOMES[key]
 
 
 # --- drawers -----------------------------------------------------------------
@@ -252,6 +267,18 @@ VITALS_GAP = 8.0
 VITALS_CLOSE = Rect(2023.0, 14, 40, 32)
 
 
+# Claude drawer: the mascot stage and status text on the left (tap to jump to
+# the session's terminal), session details on the right.
+CLAUDE_STAGE = Rect(DRAWER_X + 4, 0, 150.0, CANVAS_H)
+CLAUDE_TEXT_X = DRAWER_X + 150.0
+CLAUDE_DETAILS_X = 1190.0
+CLAUDE_CLOSE = Rect(2023.0, 14, 40, 32)
+CLAUDE_FOCUS_ZONE = Rect(DRAWER_X, 0, CLAUDE_DETAILS_X - DRAWER_X, CANVAS_H)
+CLAUDE_DETAILS_ZONE = Rect(
+    CLAUDE_DETAILS_X, 0, CLAUDE_CLOSE.x - CLAUDE_DETAILS_X, CANVAS_H
+)
+
+
 def window_card(index: int, scroll: float = 0.0) -> Rect:
     return Rect(
         WINDOW_CARD_X + index * (WINDOW_CARD_W + WINDOW_CARD_GAP) - scroll,
@@ -279,6 +306,8 @@ def hit_home(layout: HomeLayout, x: float, y: float) -> tuple[str, object] | Non
     for name, rect in layout.actions:
         if rect.contains(x, y):
             return ("action", name)
+    if layout.claude is not None and layout.claude.contains(x, y):
+        return ("claude", None)
     if layout.system.contains(x, y):
         return ("system", None)
     for name, rect in (
@@ -326,6 +355,16 @@ def hit_vitals(x: float, y: float, count: int) -> tuple[str, object] | None:
     return ("drawer_background", None)
 
 
+def hit_claude(x: float, y: float) -> tuple[str, object] | None:
+    if CLAUDE_CLOSE.contains(x, y):
+        return ("drawer_close", None)
+    if CLAUDE_FOCUS_ZONE.contains(x, y):
+        return ("claude_focus", None)
+    if CLAUDE_DETAILS_ZONE.contains(x, y):
+        return ("claude_details", None)
+    return ("drawer_background", None)
+
+
 def hit(state: str, x: float, y: float, *, windows: int = 0, scroll: float = 0.0):
     if state == "controls":
         return hit_controls(x, y)
@@ -333,6 +372,8 @@ def hit(state: str, x: float, y: float, *, windows: int = 0, scroll: float = 0.0
         return hit_windows(x, y, windows, scroll)
     if state == "vitals":
         return hit_vitals(x, y, 6)
+    if state == "claude":
+        return hit_claude(x, y)
     return hit_home(HOME, x, y)
 
 
