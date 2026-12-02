@@ -16,7 +16,7 @@ and painted on the Touch Bar. It follows the active Omarchy theme, so there is
 nothing to style by hand.
 
 [![Home strip: menu, workspaces, quick actions, system vitals and the control strip](docs/screenshots/home.png)](docs/screenshots/home.png)
-*Home — menu, five workspaces, quick actions, system vitals and the control strip.*
+*Home — menu, five workspaces, quick actions, the Claude mascot, system vitals and the control strip.*
 
 [![Controls drawer with brightness and volume sliders](docs/screenshots/controls.png)](docs/screenshots/controls.png)
 *Controls — brightness and volume side by side, with mute and close.*
@@ -26,6 +26,9 @@ nothing to style by hand.
 
 [![Vitals drawer with CPU, GPU, RAM, fan, network and disk](docs/screenshots/vitals.png)](docs/screenshots/vitals.png)
 *Vitals — CPU, GPU, RAM, fan, network, disk and free space.*
+
+[![Claude drawer with the working mascot, status, model, context and usage limits](docs/screenshots/claude.png)](docs/screenshots/claude.png)
+*Claude — what Claude Code is doing, with model, context, usage limits and project.*
 
 > Built for **MacBookPro15,2** (13″ 2018, i5-8279U, Iris Plus 655) running
 > Omarchy on Hyprland with the `arch-mact2` kernel. Other T2 Macs with a Touch
@@ -62,6 +65,8 @@ is doing, ported from [nokzon/touchbar-claude](https://github.com/nokzon/touchba
 (macOS) to this strip. He takes the Wallpaper button's slot at the right end of
 the quick actions (set `"claude": false` to get it back) and has a drawer of
 his own:
+
+[![Claude drawer waiting for a permission prompt](docs/screenshots/claude-waiting.png)](docs/screenshots/claude-waiting.png)
 
 | Mood | When | Animation |
 |---|---|---|
