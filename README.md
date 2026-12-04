@@ -16,7 +16,7 @@ and painted on the Touch Bar. It follows the active Omarchy theme, so there is
 nothing to style by hand.
 
 [![Home strip: menu, workspaces, quick actions, system vitals and the control strip](docs/screenshots/home.png)](docs/screenshots/home.png)
-*Home — menu, five workspaces, quick actions, system vitals and the control strip.*
+*Home — menu, five workspaces, quick actions, the Claude mascot, system vitals and the control strip.*
 
 [![Controls drawer with brightness and volume sliders](docs/screenshots/controls.png)](docs/screenshots/controls.png)
 *Controls — brightness and volume side by side, with mute and close.*
@@ -26,6 +26,9 @@ nothing to style by hand.
 
 [![Vitals drawer with CPU, GPU, RAM, fan, network and disk](docs/screenshots/vitals.png)](docs/screenshots/vitals.png)
 *Vitals — CPU, GPU, RAM, fan, network, disk and free space.*
+
+[![Claude drawer with the working mascot, status, model, context and usage limits](docs/screenshots/claude.png)](docs/screenshots/claude.png)
+*Claude — what Claude Code is doing, with model, context, usage limits and project.*
 
 > Built for **MacBookPro15,2** (13″ 2018, i5-8279U, Iris Plus 655) running
 > Omarchy on Hyprland with the `arch-mact2` kernel. Other T2 Macs with a Touch
@@ -54,6 +57,68 @@ nothing to style by hand.
   asks the daemon to repaint as soon as a theme is applied.
 - **Theme and wallpaper pickers**: the Theme and Wallpaper buttons run the same
   commands as Omarchy's own menu, so picking an entry applies it right away.
+
+## Claude Code mascot
+
+A little Claude guy that shows what [Claude Code](https://claude.com/claude-code)
+is doing, ported from [nokzon/touchbar-claude](https://github.com/nokzon/touchbar-claude)
+(macOS) to this strip. He is **opt-in**: set `"claude": true` in the settings
+and run `bin/install-claude` (below). He then takes the Wallpaper button's slot
+at the right end of the quick actions and has a drawer of his own:
+
+[![Claude drawer waiting for a permission prompt](docs/screenshots/claude-waiting.png)](docs/screenshots/claude-waiting.png)
+
+| Mood | When | Animation |
+|---|---|---|
+| **Ready** | no session is busy | looks around, hops, scuttles across (then rests) |
+| **Working** | a prompt is running | hammers and builds a brick wall; spinner verb + current tool and time |
+| **Needs you** | a permission prompt is waiting | shrugs under a bouncing `?` |
+| **Done!** | for a minute after a reply | stomps in confetti, then waves a flag |
+
+- The drawer **opens by itself** when Claude starts working, needs you or
+  finishes, stays up while Claude is busy, and closes once Claude is idle again.
+  Close it with ✕ and it stays closed until the mood next changes.
+- **Tap the mascot cell** to open or close the drawer.
+- **Tap the mascot or the status text** in the drawer to jump to the terminal
+  window running that session (found through the session's process ancestry
+  and `hyprctl clients`).
+- The right half shows **model and effort, context used, 5-hour and weekly
+  plan usage, and project (branch)**. The context limit and plan usage come
+  from Claude Code's status line, so they need the status-line tap (below) and
+  a Claude subscription, and are only shown for 5 minutes after a reply.
+
+### Connecting Claude Code
+
+```sh
+bin/install-claude                   # hooks; also the status line if you have none
+bin/install-claude --tap-statusline  # and add the tap to your own status-line script
+bin/install-claude --uninstall
+```
+
+The installer copies two small scripts to `~/.claude/omarchy-touchbar/`, adds
+hooks for `SessionStart`, `UserPromptSubmit`, `Pre/PostToolUse`,
+`Notification` (`permission_prompt`), `Stop` and `SessionEnd` to
+`~/.claude/settings.json` (backed up first, other hooks kept), and never
+replaces an existing status line. To tap your own status line by hand, add this
+below its `input=$(cat)` line:
+
+```sh
+[ -x "$HOME/.claude/omarchy-touchbar/touchbar-claude-statusline" ] && printf '%s' "$input" | "$HOME/.claude/omarchy-touchbar/touchbar-claude-statusline"
+```
+
+Session state lives in `~/.local/state/omarchy-touchbar/claude/`. Restart
+running Claude Code sessions after installing so they pick the hooks up.
+
+To preview an animation on the bar (like the original's menu):
+
+```sh
+echo working > "$XDG_RUNTIME_DIR/omarchy-touchbar/claude-preview"   # idle|working|waiting|done
+```
+
+Every animation frame is a tiny-dfr reload, so frames follow `max_fps`, the
+idle walk plays `claude_idle_loops` times before resting, and nothing animates
+while the lid is closed. Note that the project and branch names are painted
+into the SVG under `/etc/tiny-dfr`, which is world-readable.
 
 ## Themes
 
@@ -166,6 +231,11 @@ Everything is optional. Create `~/.config/omarchy-touchbar/config.json`:
   "busy_seconds": 30,
   "sleep_seconds": 300,
   "font_family": "Adwaita Sans, Noto Sans, Liberation Sans, sans-serif",
+  "claude": false,
+  "claude_auto_open": true,
+  "claude_idle_loops": 1,
+  "claude_color": "#d97757",
+  "claude_size": 0,
   "invert_x": false,
   "invert_y": false,
   "swap_xy": false,
@@ -188,6 +258,11 @@ Everything is optional. Create `~/.config/omarchy-touchbar/config.json`:
 | `busy_seconds` | Sample every second for this long after the last touch. |
 | `sleep_seconds` | Stop sampling after this much idle time until the next touch. |
 | `font_family` | Font stack used inside the SVG. |
+| `claude` | Show the Claude Code mascot cell and drawer (off by default). |
+| `claude_auto_open` | Open the Claude drawer when Claude starts working, needs you or finishes. |
+| `claude_idle_loops` | Idle walk loops before the mascot rests (`0` = always still when idle). |
+| `claude_color` | Mascot colour: Claude orange by default, `"accent"` to follow the theme, or any `#rrggbb`. The eyes switch to light on a dark body. |
+| `claude_size` | Mascot height in px in its cell. `0` (default) fills the cell so the animation stays readable; a size such as `34` sits it on a rounded cell with margins like the other quick actions. |
 | `invert_x`, `invert_y`, `swap_xy`, `x_offset`, `x_scale`, `y_offset` | Touch calibration. |
 
 Restart the shell after editing the file:
@@ -273,6 +348,7 @@ internal keyboard (which carries Fn) to the installing user as `OWNER`,
 | `daemon/` | the runtime: layout, renderer, state machine, input, sensors, Hyprland bridge |
 | `bin/install`, `bin/uninstall` | install the plugin, hook, udev rule and `/etc/tiny-dfr` permissions |
 | `hooks/10-omarchy-touchbar` | theme-set hook that asks the daemon to repaint |
+| `claude/`, `bin/install-claude` | Claude Code hook and status-line tap, and their installer |
 | `udev/90-omarchy-touchbar.rules` | device permissions for the digitizer and internal keyboard |
 | `docs/screenshots/` | the preview images above |
 

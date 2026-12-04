@@ -73,8 +73,53 @@ def window_cards(icons: IconResolver) -> tuple[dict, ...]:
     )
 
 
-def models(icons: IconResolver) -> dict[str, Model]:
+CLAUDE_DETAILS = {
+    "model": "Opus 5.5",
+    "effort": "high",
+    "context_tokens": 84_000,
+    "context_limit": 200_000,
+    "five_hour": 23.0,
+    "five_reset": None,  # filled in relative to now
+    "week": 61.0,
+    "week_reset": None,
+    "project": "omarchy-touchbar",
+    "branch": "claude",
+}
+
+CLAUDE_SCENES = {
+    "idle": ("Ready", "Waiting for your prompt", 0.0),
+    "working": ("Marinating...", "Editing files · 2m 14s", 0.5),
+    "waiting": ("Needs you", "Claude is asking for permission", 0.3),
+    "done": ("Done!", "Finished in 3m 2s", 1.2),
+}
+
+
+def claude_models(stats: dict, t_offset: float | None = None) -> dict[str, Model]:
+    import time
+
+    details = dict(CLAUDE_DETAILS)
+    details["five_reset"] = time.time() + 2 * 3600 + 13 * 60
+    details["week_reset"] = time.time() + 3 * 86400 + 4 * 3600
+    out = {}
+    for mood, (title, subtitle, t) in CLAUDE_SCENES.items():
+        scene = {"mood": mood, "t": t if t_offset is None else t_offset,
+                 "title": title, "subtitle": subtitle}
+        out[f"claude-{mood}"] = Model(
+            state="claude",
+            workspaces=WORKSPACES,
+            stats=stats,
+            brightness=72,
+            volume=34,
+            claude=True,
+            claude_scene=scene,
+            claude_details=details,
+        )
+    return out
+
+
+def models(icons: IconResolver, claude: bool = True) -> dict[str, Model]:
     stats = FAKE_STATS.as_dict()
+    home_scene = {"mood": "working", "t": 0.5, "title": "", "subtitle": ""}
     return {
         "home": Model(
             state="home",
@@ -82,6 +127,8 @@ def models(icons: IconResolver) -> dict[str, Model]:
             stats=stats,
             brightness=72,
             volume=34,
+            claude=claude,
+            claude_scene=home_scene,
         ),
         "controls": Model(
             state="controls",
@@ -107,6 +154,7 @@ def models(icons: IconResolver) -> dict[str, Model]:
             brightness=72,
             volume=34,
         ),
+        **(claude_models(stats) if claude else {}),
     }
 
 
@@ -127,11 +175,13 @@ def make_renderer(palette: Palette, settings: dict) -> Renderer:
         settings["font_family"],
         bool(settings.get("action_labels", False)),
         settings.get("action_icon_size", 34),
+        str(settings.get("claude_color") or ""),
+        settings.get("claude_size", 0),
     )
 
 
 def render_themes(out: Path, scale: float, settings: dict) -> int:
-    home = models(IconResolver())["home"]
+    home = models(IconResolver(), bool(settings.get("claude", False)))["home"]
     out.mkdir(parents=True, exist_ok=True)
     palettes = theme_palettes()
     if not palettes:
@@ -186,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
     renderer = make_renderer(palette, settings)
     icons = IconResolver()
 
-    for name, model in models(icons).items():
+    for name, model in models(icons, bool(settings.get("claude", False))).items():
         svg = renderer.render(model)
         svg_path = out / f"{name}.svg"
         svg_path.write_text(svg, encoding="utf-8")

@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from xml.sax.saxutils import escape
 
 from . import layout as L
+from . import mascot
+from .claude import SPINNER_VERBS, compact_tokens, reset_in
 from .config import CANVAS_H, CANVAS_W
 from .theme import Palette, alpha, mix
 
@@ -57,6 +59,13 @@ def ellipsize(text: str, size: float, max_width: float, weight: int = 400) -> st
         out.append(ch)
         used += step
     return "".join(out).rstrip() + ellipsis
+
+
+# Claude drawer type sizes (px on the 60 px tall strip).
+CLAUDE_TITLE = 24.0
+CLAUDE_SUB = 18.0
+CLAUDE_LABEL = 10.5
+CLAUDE_VALUE = 18.0
 
 
 # --- primitives --------------------------------------------------------------
@@ -204,6 +213,13 @@ class Model:
     windows: tuple = ()
     window_scroll: float = 0.0
     dictating: bool = False
+    # Claude Code status (see claude.py). `claude_scene` is
+    # {mood, t, title, subtitle}; `claude_still` freezes the idle mascot on its
+    # resting frame once its walk is over, so an idle strip stops repainting.
+    claude: bool = False
+    claude_scene: dict | None = None
+    claude_details: dict | None = None
+    claude_still: bool = False
 
 
 def _fmt_temp(value) -> str:
@@ -237,12 +253,39 @@ class Renderer:
         font_family: str,
         action_labels: bool = False,
         action_icon_size: float = 34,
+        claude_color: str = "",
+        claude_size: float = 0,
     ):
         self.p = palette
         self.font = font_family
         self.action_labels = action_labels
         # Cells are 50 px tall; the glyphs fill ~75% of their box, so 50 still fits.
         self.action_icon_size = max(16.0, min(50.0, float(action_icon_size)))
+        clay = mascot.CLAY
+        if claude_color == "accent":
+            clay = palette.accent
+        elif isinstance(claude_color, str) and claude_color.startswith("#"):
+            clay = claude_color
+        # 0 = fill the cell; otherwise the mascot's height in px, on a rounded
+        # cell like the other quick actions.
+        try:
+            size = float(claude_size or 0)
+        except (TypeError, ValueError):
+            size = 0.0
+        self.claude_size = 0.0 if size <= 0 else max(16.0, min(50.0, size))
+        # The flag's light cells and pole follow the theme's brightest text so
+        # they stay visible on light themes too. The eyes stay dark on a light
+        # body and turn light on a dark one (e.g. a dark theme accent).
+        self.mascot_colors = mascot.Colors(
+            clay=clay,
+            eye=mascot.eye_for(clay),
+            paper=palette.fg_bright,
+            flag_dark=alpha(palette.fg, 0.38),
+            pole=palette.fg_bright,
+        )
+        self._verb_col = max(
+            text_width(v + "...", CLAUDE_TITLE, 600) for v in SPINNER_VERBS
+        )
 
     # -- shared pieces -------------------------------------------------------
 
@@ -254,6 +297,8 @@ class Renderer:
             body.append(self._windows(model))
         elif model.state == "vitals":
             body.append(self._vitals(model))
+        elif model.state == "claude":
+            body.append(self._claude(model))
         doc = (
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{CANVAS_W}" height="{CANVAS_H}" '
             f'viewBox="0 0 {CANVAS_W} {CANVAS_H}">'
@@ -267,7 +312,7 @@ class Renderer:
 
     def _home(self, model: Model) -> str:
         p = self.p
-        lay = L.home(model.workspace_count or len(model.workspaces) or 5)
+        lay = L.home(model.workspace_count or len(model.workspaces) or 5, model.claude)
         out: list[str] = []
 
         # Menu
@@ -318,6 +363,11 @@ class Renderer:
                     "middle",
                 )
             )
+
+        # Claude cell. Skipped under a drawer: it would be covered anyway and
+        # the mascot is the most expensive part of the document.
+        if lay.claude is not None and model.state == "home":
+            out.append(self._claude_cell(model, lay.claude))
 
         # Hairlines between groups
         for x in (lay.actions[0][1].x - 4, L.SYS_X - 4, L.CTRL_X - 4):
@@ -564,6 +614,122 @@ class Renderer:
                 )
             )
         out.append(self._close_button(L.WINDOW_CLOSE))
+        return "".join(out)
+
+    # -- claude --------------------------------------------------------------
+
+    def _scene(self, model: Model) -> tuple[str, float, dict]:
+        scene = model.claude_scene or {}
+        mood = scene.get("mood") or "idle"
+        t = 0.0 if (model.claude_still and mood == "idle") else float(scene.get("t") or 0.0)
+        return mood, t, scene
+
+    def _claude_cell(self, model: Model, cell: L.Rect) -> str:
+        mood, t, _ = self._scene(model)
+        if not self.claude_size:
+            return mascot.draw(cell, mood, t, True, self.mascot_colors, "cc")
+        size = self.claude_size
+        box = L.Rect(cell.x, cell.cy - size / 2, cell.w, size)
+        return rect(cell.x, cell.y, cell.w, cell.h, self.p.cell, 10) + mascot.draw(
+            box, mood, t, True, self.mascot_colors, "cc"
+        )
+
+    def _claude(self, model: Model) -> str:
+        p = self.p
+        out = self._drawer_shell()
+        mood, t, scene = self._scene(model)
+        out.append(mascot.draw(L.CLAUDE_STAGE, mood, t, False, self.mascot_colors, "cd"))
+
+        # Status: title, then the subtitle after a fixed column while working
+        # so it does not jump as the spinner verb and dots change.
+        title = scene.get("title") or "Ready"
+        subtitle = scene.get("subtitle") or ""
+        x = L.CLAUDE_TEXT_X
+        base = CANVAS_H / 2 + CLAUDE_TITLE * 0.35
+        out.append(text(x, base, title, CLAUDE_TITLE, p.fg_bright, 600))
+        col = self._verb_col if mood == "working" else text_width(title, CLAUDE_TITLE, 600)
+        sub_x = x + col + 14
+        out.append(
+            text(
+                sub_x,
+                base,
+                ellipsize(subtitle, CLAUDE_SUB, L.CLAUDE_DETAILS_X - 16 - sub_x),
+                CLAUDE_SUB,
+                p.text_dim,
+                400,
+            )
+        )
+
+        out.append(rect(L.CLAUDE_DETAILS_X, 14, 1, 32, p.hairline))
+        out.append(self._claude_details(model.claude_details))
+        out.append(self._close_button(L.CLAUDE_CLOSE))
+        return "".join(out)
+
+    def _gauge_color(self, fraction: float) -> str:
+        if fraction < 0.6:
+            return self.p.good
+        if fraction < 0.85:
+            return self.p.warning
+        return self.p.danger
+
+    def _claude_details(self, d: dict | None) -> str:
+        p = self.p
+        x = L.CLAUDE_DETAILS_X + 18
+        right = L.CLAUDE_CLOSE.x - 14
+        if not d:
+            return text(x, CANVAS_H / 2 + 6, "No details for this session yet", 16, p.text_dim)
+        out: list[str] = []
+        label_y, value_y = 22.0, 47.0
+        first = True
+
+        def chip(label: str, value: str, gauge: float | None = None,
+                 gauge_w: float = 56.0, joined: bool = False) -> None:
+            nonlocal x, first
+            gap = 0.0 if first else (22.0 if joined else 34.0)
+            value_w = text_width(value, CLAUDE_VALUE, 500)
+            body_w = (gauge_w + 10 if gauge is not None else 0) + value_w
+            label_w = text_width(label, CLAUDE_LABEL, 600)
+            if x + gap + max(36.0, min(body_w, 80.0)) > right:
+                return
+            if gap and not joined:
+                out.append(rect(x + gap / 2, 14, 1, 32, p.hairline))
+            x += gap
+            first = False
+            room = right - x
+            out.append(text(x, label_y, ellipsize(label, CLAUDE_LABEL, room, 600),
+                            CLAUDE_LABEL, p.muted, 600, spacing=0.6))
+            vx = x
+            if gauge is not None:
+                g = max(0.0, min(1.0, gauge))
+                out.append(rect(x, value_y - 10, gauge_w, 7, p.track, 3.5))
+                out.append(rect(x, value_y - 10, max(3.0, gauge_w * g), 7,
+                                self._gauge_color(g), 3.5))
+                vx = x + gauge_w + 10
+            out.append(text(vx, value_y, ellipsize(value, CLAUDE_VALUE, right - vx, 500),
+                            CLAUDE_VALUE, p.fg_bright, 500))
+            x += min(room, max(label_w, body_w))
+
+        if d.get("model"):
+            effort = d.get("effort") or ""
+            chip(f"MODEL · {effort.upper()}" if effort else "MODEL", d["model"])
+        tokens = d.get("context_tokens") or 0
+        if tokens > 0:
+            limit = d.get("context_limit")
+            if limit:
+                chip("CONTEXT", f"{compact_tokens(tokens)}/{compact_tokens(limit)}",
+                     gauge=tokens / limit)
+            else:
+                chip("CONTEXT", compact_tokens(tokens))
+        five = d.get("five_hour")
+        if five is not None and d.get("five_reset"):
+            chip(f"5 HOURS ↻{reset_in(d['five_reset'])}", f"{five:.0f}%", gauge=five / 100)
+        week = d.get("week")
+        if week is not None and d.get("week_reset"):
+            chip(f"WEEK ↻{reset_in(d['week_reset'])}", f"{week:.0f}%", gauge=week / 100,
+                 joined=five is not None)
+        if d.get("project"):
+            branch = d.get("branch") or ""
+            chip("PROJECT", d["project"] + (f" ({branch})" if branch else ""))
         return "".join(out)
 
     def _vitals(self, model: Model) -> str:

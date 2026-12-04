@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import config, theme
 from .actions import Audio, Brightness
+from .claude import ClaudeStatus
 from .hypr import Hyprland
 from .icons import IconResolver
 from .input import InputHub
@@ -78,12 +79,7 @@ class Daemon:
         self.palette = theme.load_palette()
         self.theme_sig = theme.theme_signature()
         self.refresh_sig = _stat_sig(config.REFRESH_FILE)
-        self.renderer = Renderer(
-            self.palette,
-            self.settings["font_family"],
-            bool(self.settings.get("action_labels", False)),
-            self.settings.get("action_icon_size", 34),
-        )
+        self.renderer = self._make_renderer()
 
         self.stats = Stats()
         self.stats.refresh()
@@ -103,6 +99,7 @@ class Daemon:
             self.audio,
             self.brightness,
             self.icons,
+            ClaudeStatus(),
         )
         self.strip.sync_workspaces()
         self.strip.refresh_windows(force=True)
@@ -118,6 +115,16 @@ class Daemon:
         signal.signal(signal.SIGTERM, self._on_signal)
         signal.signal(signal.SIGINT, self._on_signal)
         signal.signal(signal.SIGUSR1, self._on_signal)
+
+    def _make_renderer(self) -> Renderer:
+        return Renderer(
+            self.palette,
+            self.settings["font_family"],
+            bool(self.settings.get("action_labels", False)),
+            self.settings.get("action_icon_size", 34),
+            str(self.settings.get("claude_color") or ""),
+            self.settings.get("claude_size", 0),
+        )
 
     # -- lifecycle -----------------------------------------------------------
 
@@ -200,6 +207,9 @@ class Daemon:
         idle = now - self.strip.last_touch
         if self.strip.state != "home" or idle < self._busy_seconds():
             return 0.02
+        if self.strip.animating(now):
+            # Wake up in time for the next animation frame.
+            return max(0.02, min(0.15, self.next_paint - now))
         return 0.15
 
     # -- periodic work -------------------------------------------------------
@@ -249,12 +259,7 @@ class Daemon:
         self.theme_sig = sig
         self.refresh_sig = refresh
         self.palette = theme.load_palette()
-        self.renderer = Renderer(
-            self.palette,
-            self.settings["font_family"],
-            bool(self.settings.get("action_labels", False)),
-            self.settings.get("action_icon_size", 34),
-        )
+        self.renderer = self._make_renderer()
         self.strip.notify_theme()
         print("touchbar: theme changed", flush=True)
 
@@ -277,7 +282,12 @@ class Daemon:
         if now < self.next_keepalive:
             return
         self.next_keepalive = now + KEEPALIVE_SECONDS
-        if not self._lid_open():
+        lid_open = self._lid_open()
+        if self.strip.paused == lid_open:
+            # Lid closed: the bar is dark, so stop animating the mascot.
+            self.strip.paused = not lid_open
+            self.strip.dirty = True
+        if not lid_open:
             return
         current = _read_int(TOUCH_BACKLIGHT / "brightness")
         maximum = _read_int(TOUCH_BACKLIGHT / "max_brightness")
