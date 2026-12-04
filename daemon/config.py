@@ -93,8 +93,8 @@ DEFAULT_SETTINGS: dict = {
     # before dropping to a slow poll (and then stopping entirely).
     "busy_seconds": 30,
     "sleep_seconds": 300,
-    # Claude Code mascot (see claude.py and bin/install-claude).
-    "claude": True,
+    # Claude Code mascot (see claude.py and bin/install-claude). Opt-in.
+    "claude": False,
     # Open the Claude drawer by itself when Claude starts working, needs you,
     # or finishes. It closes again once Claude is back to idle.
     "claude_auto_open": True,
@@ -104,6 +104,9 @@ DEFAULT_SETTINGS: dict = {
     "claude_idle_loops": 1,
     # Mascot colour: a #rrggbb value, or "accent" to follow the Omarchy theme.
     "claude_color": "#d97757",
+    # Mascot height in px in its quick-action cell. 0 fills the cell; a size
+    # (e.g. 34, like action_icon_size) sits it on a rounded cell with margins.
+    "claude_size": 0,
 }
 
 

@@ -123,6 +123,7 @@ class Daemon:
             bool(self.settings.get("action_labels", False)),
             self.settings.get("action_icon_size", 34),
             str(self.settings.get("claude_color") or ""),
+            self.settings.get("claude_size", 0),
         )
 
     # -- lifecycle -----------------------------------------------------------

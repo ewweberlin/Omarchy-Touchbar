@@ -65,6 +65,17 @@ class Colors:
     pole: str = "#ffffff"
 
 
+def eye_for(body: str) -> str:
+    """Dark eyes on a light body, light eyes on a dark one."""
+    try:
+        v = body.strip().lstrip("#")
+        r, g, b = (int(v[i : i + 2], 16) / 255 for i in (0, 2, 4))
+    except (ValueError, IndexError):
+        return EYE
+    lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    return EYE if lum > 0.3 else PAPER
+
+
 # --- easing ------------------------------------------------------------------
 
 
@@ -772,4 +783,4 @@ def draw(
     )
 
 
-__all__ = ["Colors", "MOODS", "IDLE_LOOP", "draw", "stage_width"]
+__all__ = ["Colors", "MOODS", "IDLE_LOOP", "draw", "eye_for", "stage_width"]

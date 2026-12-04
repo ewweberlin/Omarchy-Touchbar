@@ -41,7 +41,7 @@ class Strip:
         self.audio = audio
         self.brightness = brightness
         self.icons = icons or IconResolver()
-        self.claude = claude if settings.get("claude", True) else None
+        self.claude = claude if settings.get("claude", False) else None
 
         self.state = "home"
         self.dirty = True

@@ -62,9 +62,9 @@ nothing to style by hand.
 
 A little Claude guy that shows what [Claude Code](https://claude.com/claude-code)
 is doing, ported from [nokzon/touchbar-claude](https://github.com/nokzon/touchbar-claude)
-(macOS) to this strip. He takes the Wallpaper button's slot at the right end of
-the quick actions (set `"claude": false` to get it back) and has a drawer of
-his own:
+(macOS) to this strip. He is **opt-in**: set `"claude": true` in the settings
+and run `bin/install-claude` (below). He then takes the Wallpaper button's slot
+at the right end of the quick actions and has a drawer of his own:
 
 [![Claude drawer waiting for a permission prompt](docs/screenshots/claude-waiting.png)](docs/screenshots/claude-waiting.png)
 
@@ -231,10 +231,11 @@ Everything is optional. Create `~/.config/omarchy-touchbar/config.json`:
   "busy_seconds": 30,
   "sleep_seconds": 300,
   "font_family": "Adwaita Sans, Noto Sans, Liberation Sans, sans-serif",
-  "claude": true,
+  "claude": false,
   "claude_auto_open": true,
   "claude_idle_loops": 1,
   "claude_color": "#d97757",
+  "claude_size": 0,
   "invert_x": false,
   "invert_y": false,
   "swap_xy": false,
@@ -257,10 +258,11 @@ Everything is optional. Create `~/.config/omarchy-touchbar/config.json`:
 | `busy_seconds` | Sample every second for this long after the last touch. |
 | `sleep_seconds` | Stop sampling after this much idle time until the next touch. |
 | `font_family` | Font stack used inside the SVG. |
-| `claude` | Show the Claude Code mascot cell and drawer. |
+| `claude` | Show the Claude Code mascot cell and drawer (off by default). |
 | `claude_auto_open` | Open the Claude drawer when Claude starts working, needs you or finishes. |
 | `claude_idle_loops` | Idle walk loops before the mascot rests (`0` = always still when idle). |
-| `claude_color` | Mascot colour: `#rrggbb`, or `"accent"` to follow the theme. |
+| `claude_color` | Mascot colour: Claude orange by default, `"accent"` to follow the theme, or any `#rrggbb`. The eyes switch to light on a dark body. |
+| `claude_size` | Mascot height in px in its cell. `0` (default) fills the cell so the animation stays readable; a size such as `34` sits it on a rounded cell with margins like the other quick actions. |
 | `invert_x`, `invert_y`, `swap_xy`, `x_offset`, `x_scale`, `y_offset` | Touch calibration. |
 
 Restart the shell after editing the file:

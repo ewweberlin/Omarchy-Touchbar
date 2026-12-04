@@ -254,6 +254,7 @@ class Renderer:
         action_labels: bool = False,
         action_icon_size: float = 34,
         claude_color: str = "",
+        claude_size: float = 0,
     ):
         self.p = palette
         self.font = font_family
@@ -265,10 +266,19 @@ class Renderer:
             clay = palette.accent
         elif isinstance(claude_color, str) and claude_color.startswith("#"):
             clay = claude_color
+        # 0 = fill the cell; otherwise the mascot's height in px, on a rounded
+        # cell like the other quick actions.
+        try:
+            size = float(claude_size or 0)
+        except (TypeError, ValueError):
+            size = 0.0
+        self.claude_size = 0.0 if size <= 0 else max(16.0, min(50.0, size))
         # The flag's light cells and pole follow the theme's brightest text so
-        # they stay visible on light themes too.
+        # they stay visible on light themes too. The eyes stay dark on a light
+        # body and turn light on a dark one (e.g. a dark theme accent).
         self.mascot_colors = mascot.Colors(
             clay=clay,
+            eye=mascot.eye_for(clay),
             paper=palette.fg_bright,
             flag_dark=alpha(palette.fg, 0.38),
             pole=palette.fg_bright,
@@ -616,7 +626,13 @@ class Renderer:
 
     def _claude_cell(self, model: Model, cell: L.Rect) -> str:
         mood, t, _ = self._scene(model)
-        return mascot.draw(cell, mood, t, True, self.mascot_colors, "cc")
+        if not self.claude_size:
+            return mascot.draw(cell, mood, t, True, self.mascot_colors, "cc")
+        size = self.claude_size
+        box = L.Rect(cell.x, cell.cy - size / 2, cell.w, size)
+        return rect(cell.x, cell.y, cell.w, cell.h, self.p.cell, 10) + mascot.draw(
+            box, mood, t, True, self.mascot_colors, "cc"
+        )
 
     def _claude(self, model: Model) -> str:
         p = self.p

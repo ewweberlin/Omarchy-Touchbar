@@ -176,11 +176,12 @@ def make_renderer(palette: Palette, settings: dict) -> Renderer:
         bool(settings.get("action_labels", False)),
         settings.get("action_icon_size", 34),
         str(settings.get("claude_color") or ""),
+        settings.get("claude_size", 0),
     )
 
 
 def render_themes(out: Path, scale: float, settings: dict) -> int:
-    home = models(IconResolver(), bool(settings.get("claude", True)))["home"]
+    home = models(IconResolver(), bool(settings.get("claude", False)))["home"]
     out.mkdir(parents=True, exist_ok=True)
     palettes = theme_palettes()
     if not palettes:
@@ -235,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
     renderer = make_renderer(palette, settings)
     icons = IconResolver()
 
-    for name, model in models(icons, bool(settings.get("claude", True))).items():
+    for name, model in models(icons, bool(settings.get("claude", False))).items():
         svg = renderer.render(model)
         svg_path = out / f"{name}.svg"
         svg_path.write_text(svg, encoding="utf-8")
